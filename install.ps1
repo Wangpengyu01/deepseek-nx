@@ -14,7 +14,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+
+trap {
+    Write-Host "`n    [X] 发生错误：$($_.Exception.Message)" -ForegroundColor Red
+    if (-not $NonInteractive) {
+        try { Read-Host "按回车键退出" } catch {}
+    }
+    exit 1
+}
 
 function Write-Step { param([string]$Msg) Write-Host "`n==> $Msg" -ForegroundColor Cyan }
 function Write-Ok   { param([string]$Msg) Write-Host "    [OK] $Msg" -ForegroundColor Green }
