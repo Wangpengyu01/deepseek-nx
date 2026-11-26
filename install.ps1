@@ -339,17 +339,41 @@ try {
             }
         }
 
+        $payloadWbDir = Join-Path $scriptRoot "payload\dsh-connect-workbuddy"
+        if (-not (Test-Path $payloadWbDir) -and $tempExtractDir) {
+            $candWb = Join-Path $tempExtractDir "dsh-connect-workbuddy"
+            if (Test-Path $candWb) { $payloadWbDir = $candWb }
+        }
+
         foreach ($prof in $targetProfiles) {
             $pkgPath = Join-Path $prof.FullName "package.json"
             Copy-Item -LiteralPath $pkgPath -Destination "$pkgPath.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')" -Force
-            Invoke-ProfilePnpm -ProfileDir $prof -PnpmArgs @("add", $wbTarget)
-            # 确保写入 bundles（防止 pnpm 直接安装未进 bundles）
-            $pkg = Get-Content -LiteralPath $pkgPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($pkg.dsh -and $pkg.dsh.profile -and ($pkg.dsh.profile.bundles -notcontains "dsh-connect-workbuddy")) {
-                $pkg.dsh.profile.bundles += "dsh-connect-workbuddy"
-                [System.IO.File]::WriteAllText($pkgPath, (($pkg | ConvertTo-Json -Depth 10) + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+            try {
+                Invoke-ProfilePnpm -ProfileDir $prof -PnpmArgs @("add", $wbTarget)
+                # 确保写入 bundles（防止 pnpm 直接安装未进 bundles）
+                $pkg = Get-Content -LiteralPath $pkgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($pkg.dsh -and $pkg.dsh.profile -and ($pkg.dsh.profile.bundles -notcontains "dsh-connect-workbuddy")) {
+                    $pkg.dsh.profile.bundles += "dsh-connect-workbuddy"
+                    [System.IO.File]::WriteAllText($pkgPath, (($pkg | ConvertTo-Json -Depth 10) + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+                }
+                Write-Ok "[$($prof.Name)] $wbTarget 安装完成"
+            } catch {
+                if (Test-Path (Join-Path $payloadWbDir "package.json")) {
+                    Write-Warn "[$($prof.Name)] 在线安装失败，正在切换为本地离线包安装 dsh-connect-workbuddy..."
+                    $pluginsDir = Join-Path $dshHome "plugins"
+                    $destWbDir = Join-Path $pluginsDir "dsh-connect-workbuddy"
+                    if (-not (Test-Path $pluginsDir)) { New-Item -ItemType Directory -Path $pluginsDir -Force | Out-Null }
+                    if (Test-Path $destWbDir) { Remove-Item -LiteralPath $destWbDir -Recurse -Force }
+                    robocopy $payloadWbDir $destWbDir /E /NFL /NDL /NJH /NJS /NC /NS /XD .git node_modules | Out-Null
+                    Update-ProfilePackageJson -PkgPath $pkgPath -PluginName "dsh-connect-workbuddy" -DepVersion "file:../../plugins/dsh-connect-workbuddy"
+                    $oldNmWb = Join-Path $prof.FullName "node_modules\dsh-connect-workbuddy"
+                    if (Test-Path $oldNmWb) { Remove-Item -LiteralPath $oldNmWb -Recurse -Force }
+                    Invoke-ProfilePnpm -ProfileDir $prof -PnpmArgs @("install")
+                    Write-Ok "[$($prof.Name)] dsh-connect-workbuddy (离线包) 安装完成"
+                } else {
+                    throw
+                }
             }
-            Write-Ok "[$($prof.Name)] $wbTarget 安装完成"
         }
     }
 
